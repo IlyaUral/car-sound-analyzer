@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Анализатор стуков</title>
+<meta name="claude:search" content="Инструмент для диагностики автомобиля по звуку: загружаете запись стука или щелчка, страница строит спектрограмму, находит щелчки, считает их ритм и сравнивает с оборотами двигателя и скоростью вращения колеса. Похоже на анализатор вибраций или шумов (NVH, chassis ears) в браузере. Есть демо-записи: ШРУС, гидрокомпенсатор, шум без ритма.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0f1a,#e8ecf8);--mut:light-dark(#4a5470,#9aa6c8);--zone:light-dark(#eef2ff,#121933);--line:light-dark(#d5dcf0,#263055);--co:light-dark(#1240e0,#5b80ff);--hot:#ff5a1f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.05;margin:0}
+header{background:#1240e0;color:#fff;padding:22px 16px 20px}
+header div,main{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,5vw,46px);font-weight:700}
+header p{margin:8px 0 0;max-width:68ch;color:#dfe6ff}
+main{padding:0 16px 48px}
+section{margin-top:20px}
+.top{display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.top{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
+.panel{background:var(--zone);border-radius:6px;padding:18px}
+h3{font-size:19px;font-weight:600;margin-bottom:10px}
+label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.row>div{flex:1 1 120px}
+input[type=number],select{width:100%;font:16px Inter,sans-serif;padding:10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);min-height:44px}
+input[type=range]{width:100%;accent-color:var(--co);min-height:44px}
+button,.file{font:600 15px Inter,sans-serif;min-height:44px;padding:10px 14px;border-radius:4px;border:1px solid var(--co);background:var(--bg);color:var(--co);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button.pri,.file{background:var(--co);color:#fff}
+button:focus-visible,.file:focus-within,input:focus-visible,select:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tire{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#verdict h2{font-size:clamp(28px,3.6vw,40px);font-weight:700;margin-bottom:10px}
+#verdict p{margin:0 0 14px;max-width:68ch}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:16px}
+.figs div{background:var(--bg);padding:10px 12px}
+.figs b{display:block;font:600 26px "Space Grotesk",sans-serif}
+.figs span{font-size:13px;color:var(--mut)}
+.src{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.src small{color:var(--mut);font-size:13px}
+.src .bar{grid-column:1/-1;height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.src .bar i{display:block;height:100%;background:var(--co)}
+.src.win .bar i{background:var(--hot)}
+.src.win strong{color:var(--hot)}
+.vh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.vh select{width:auto}
+.wrap{position:relative;background:#05070f;border-radius:6px;overflow:hidden}
+canvas{display:block;width:100%}
+#spec{height:300px}#env{height:96px;background:var(--zone)}#ac{height:180px}
+.cur{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:0;display:none;pointer-events:none}
+.ewrap{position:relative;border-radius:0 0 6px 6px;overflow:hidden}
+.cap{font-size:14px;color:var(--mut);margin:6px 0 0}
+.two{display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.pk{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.pk b{font:600 18px "Space Grotesk",sans-serif}
+ul{padding-left:20px;margin:0}li{margin-bottom:6px}
+.note{font-size:14px;color:var(--mut)}
+#busy{color:var(--mut);font-size:14px;min-height:22px}
+</style></head><body>
+<header><div>
+<h1>Анализатор стуков</h1>
+<p>Загрузите запись машины. Страница найдёт щелчки, посчитает их ритм и проверит, к чему он привязан: к мотору или к колесу.</p>
+</div></header>
+<main>
+<section class="top">
+<div class="panel">
+<h3>Запись</h3>
+<div class="btns">
+<label class="file" style="margin:0">Загрузить файл<input type="file" id="file" accept="audio/*,video/*"></label>
+<button id="mic" hidden>Записать с микрофона</button>
+</div>
+<label>Демо-записи (синтезированы)</label>
+<div class="btns" id="demos"></div>
+<h3>Условия записи</h3>
+<div class="row">
+<div><label for="rpm">Обороты, об/мин</label><input type="number" id="rpm" min="0" step="50"></div>
+<div><label for="v">Скорость, км/ч</label><input type="number" id="v" min="0" step="1"></div>
+<div><label for="cyl">Цилиндров</label><select id="cyl"><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></div>
+</div>
+<label>Шины: ширина / профиль / диаметр диска</label>
+<div class="tire" style="margin-bottom:14px">
+<input type="number" id="tw" aria-label="Ширина шины, мм"><input type="number" id="ta" aria-label="Профиль, %"><input type="number" id="tr" aria-label="Диаметр диска, дюймы">
+</div>
+<label for="sens">Чувствительность к щелчкам</label>
+<input type="range" id="sens" min="1.5" max="8" step="0.5">
+<div id="busy"></div>
+</div>
+<div class="panel" id="verdict" style="background:var(--bg);border:1px solid var(--line)">
+<h2 id="vt">Загрузка…</h2>
+<p id="vp"></p>
+<div class="figs" id="figs"></div>
+<div id="srcs"></div>
+<p class="note" id="gear"></p>
+</div>
+</section>
+
+<section>
+<div class="vh"><h3 id="fname" style="margin:0">Спектрограмма</h3>
+<div class="btns" style="margin:0"><button id="play" class="pri">Слушать</button>
+<select id="fmax" aria-label="Верхняя частота"><option value="2000">до 2 кГц</option><option value="5000">до 5 кГц</option><option value="10000" selected>до 10 кГц</option><option value="24000">вся полоса</option></select></div></div>
+<div class="wrap"><canvas id="spec"></canvas><div class="cur"></div></div>
+<div class="ewrap"><canvas id="env"></canvas><div class="cur" style="background:var(--ink)"></div></div>
+<p class="cap">Сверху — спектрограмма (по вертикали частота, яркость — громкость). Снизу — сила щелчков во времени; оранжевые точки — найденные щелчки.</p>
+</section>
+
+<section class="two">
+<div>
+<h3>Ритм щелчков</h3>
+<canvas id="ac"></canvas>
+<p class="cap">Автокорреляция: пик показывает, через сколько секунд щелчок повторяется. Пунктир — где был бы пик у колеса, коленвала и распредвала.</p>
+</div>
+<div>
+<h3>Тональные пики (гул, вой)</h3>
+<div id="peaks"></div>
+<p class="cap">Вой, который растёт со скоростью и не меняется от оборотов, — обычно подшипник или шина. Растёт с оборотами — навесное или коробка.</p>
+</div>
+</section>
+
+<section class="panel">
+<h3>Как записывать, чтобы результат что-то значил</h3>
+<ul>
+<li>Держите постоянные обороты или скорость 10–20 секунд и запишите их значения в поля выше.</li>
+<li>Главная проверка: сделайте второй замер на других оборотах или скорости. Если частота щелчков изменилась в ту же пропорцию — источник найден.</li>
+<li>В движении на передаче обороты и скорость колеса жёстко связаны. Чтобы отличить мотор от колеса, запишите накат на нейтрали или повторите на другой передаче.</li>
+<li>На телефоне выключите шумоподавление: диктофон в режиме «интервью» или «без обработки». Ветер и музыка портят запись сильнее, чем расстояние.</li>
+</ul>
+<p class="note" style="margin-top:10px">Это не диагноз. Страница находит ритм и говорит, с каким узлом он совпадает по частоте. Что именно сломано, решает механик.</p>
+</section>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const N=1024,H=256,B=N/2;
+const S={x:null,sr:44100,name:'',spec:null,F:0,e:null,med:null,mad:null,clicks:[],ac:null,per:null,peaks:[],ctx:null,src:null};
+const DEF={rpm:2100,v:15,cyl:'4',tw:205,ta:55,tr:16,sens:3.5};
+const DEMOS=[
+ {id:'cv',name:'ШРУС в повороте',p:{rpm:2100,v:15,cyl:'4'},kind:'wheel'},
+ {id:'lift',name:'Гидрокомпенсатор на ХХ',p:{rpm:850,v:0,cyl:'4'},kind:'cam'},
+ {id:'rnd',name:'Шум без ритма',p:{rpm:2400,v:60,cyl:'4'},kind:'rnd'}];
+
+let P=Object.assign({},DEF);
+try{Object.assign(P,JSON.parse(localStorage.getItem('csa.params')||'{}'))}catch(e){}
+const ids=['rpm','v','cyl','tw','ta','tr','sens'];
+const putP=()=>ids.forEach(k=>$(k).value=P[k]);
+const readP=()=>{ids.forEach(k=>{P[k]=k=='cyl'?$(k).value:(parseFloat($(k).value)||0)});try{localStorage.setItem('csa.params',JSON.stringify(P))}catch(e){}};
+putP();
+
+// ---------- FFT ----------
+const ffts={};
+function fft(n){if(ffts[n])return ffts[n];const lv=Math.log2(n),rev=new Uint32Array(n);
+ for(let i=0;i<n;i++){let r=0,v=i;for(let b=0;b<lv;b++){r=(r<<1)|(v&1);v>>=1}rev[i]=r}
+ const cs=new Float64Array(n/2),sn=new Float64Array(n/2);for(let i=0;i<n/2;i++){cs[i]=Math.cos(2*Math.PI*i/n);sn[i]=-Math.sin(2*Math.PI*i/n)}
+ return ffts[n]=(re,im)=>{for(let i=0;i<n;i++){const j=rev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let s=2;s<=n;s<<=1){const h=s>>1,st=n/s;for(let i=0;i<n;i+=s)for(let j=0,k=0;j<h;j++,k+=st){const a=i+j,b=a+h,tr=re[b]*cs[k]-im[b]*sn[k],ti=re[b]*sn[k]+im[b]*cs[k];re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}}}
+const hann=n=>Float64Array.from({length:n},(_,i)=>0.5-0.5*Math.cos(2*Math.PI*i/(n-1)));
+const median=a=>{const s=Float64Array.from(a).sort();return s.length?s[s.length>>1]:0};
+
+// ---------- analysis ----------
+function analyse(){
+ const x=S.x,sr=S.sr,F=Math.max(1,Math.floor((x.length-N)/H)+1),w=hann(N),f=fft(N);
+ const re=new Float64Array(N),im=new Float64Array(N),spec=new Float32Array(F*B),e=new Float32Array(F);
+ let prev=new Float64Array(B),cur=new Float64Array(B);
+ const b1=Math.round(1000*N/sr),b2=Math.min(B-1,Math.round(10000*N/sr));
+ for(let t=0;t<F;t++){const o=t*H;for(let i=0;i<N;i++){re[i]=(x[o+i]||0)*w[i];im[i]=0}f(re,im);
+  let fl=0;for(let k=0;k<B;k++){const m=Math.hypot(re[k],im[k]);spec[t*B+k]=20*Math.log10(m+1e-9);cur[k]=Math.log1p(m);if(k>=b1&&k<=b2&&t)fl+=Math.max(0,cur[k]-prev[k])}
+  e[t]=fl;[prev,cur]=[cur,prev]}
+ // local median / MAD
+ const W=Math.round(0.3*sr/H),med=new Float32Array(F),mad=new Float32Array(F),gm=median(e)||1e-6;
+ for(let t=0;t<F;t+=4){const s=e.subarray(Math.max(0,t-W),Math.min(F,t+W)),m=median(s),d=median(Array.from(s,v=>Math.abs(v-m)));
+  for(let j=t;j<Math.min(F,t+4);j++){med[j]=m;mad[j]=Math.max(d,0.05*gm)}}
+ Object.assign(S,{spec,F,e,med,mad});
+ // periodicity
+ const y=Float64Array.from(e,(v,i)=>Math.max(0,v-med[i]));let mu=0;y.forEach(v=>mu+=v);mu/=F;y.forEach((v,i)=>y[i]=v-mu);
+ const hs=H/sr,minL=Math.ceil(0.025/hs),maxL=Math.min(F-2,Math.floor(2.5/hs)),ac=new Float32Array(maxL+2);
+ let a0=0;for(let i=0;i<F;i++)a0+=y[i]*y[i];a0/=F;
+ for(let l=1;l<=maxL+1;l++){let s=0;for(let i=0;i+l<F;i++)s+=y[i]*y[i+l];ac[l]=a0>0?s/(F-l)/a0:0}ac[0]=1;
+ const pk=[];for(let l=minL;l<=maxL;l++)if(ac[l]>ac[l-1]&&ac[l]>=ac[l+1]&&ac[l]>0)pk.push(l);
+ let per=null;if(pk.length){const g=Math.max(...pk.map(l=>ac[l]));const L=pk.find(l=>ac[l]>=0.8*g);
+  const a=ac[L-1],b=ac[L],c=ac[L+1],d=(a-2*b+c)?0.5*(a-c)/(a-2*b+c):0;per={lag:L,sec:(L+d)*hs,reg:b}}
+ S.ac=ac;S.minL=minL;S.maxL=maxL;S.per=per;
+ // tonal peaks (Welch)
+ const M=8192,wm=hann(M),fm=fft(M),pw=new Float64Array(M/2),r2=new Float64Array(M),i2=new Float64Array(M);let cnt=0;
+ for(let o=0;o+M<=x.length;o+=M/2){for(let i=0;i<M;i++){r2[i]=x[o+i]*wm[i];i2[i]=0}fm(r2,i2);for(let k=0;k<M/2;k++)pw[k]+=r2[k]*r2[k]+i2[k]*i2[k];cnt++}
+ const peaks=[];if(cnt){const db=Array.from(pw,v=>10*Math.log10(v/cnt+1e-12)),k1=Math.ceil(30*M/sr),k2=Math.min(M/2-2,Math.floor(3000*M/sr));
+  for(let k=k1;k<=k2;k++)if(db[k]>db[k-1]&&db[k]>=db[k+1]){const fl=median(db.slice(Math.max(0,k-40),k+40)),pr=db[k]-fl;
+   if(pr>8){const a=db[k-1],b=db[k],c=db[k+1],d=0.5*(a-c)/(a-2*b+c);peaks.push({f:(k+d)*sr/M,pr})}}
+  peaks.sort((a,b)=>b.pr-a.pr)}
+ S.peaks=peaks.slice(0,4);
+ detect();
+}
+function detect(){
+ const {e,med,mad,F,sr}=S,k=P.sens,gap=Math.round(0.02*sr/H),c=[];
+ for(let t=2;t<F-2;t++){const th=med[t]+k*mad[t];if(e[t]>th&&e[t]>=e[t-1]&&e[t]>=e[t+1]&&e[t]>=e[t-2]&&e[t]>=e[t+2]){
+  if(c.length&&t-c[c.length-1]<gap){if(e[t]>e[c[c.length-1]])c[c.length-1]=t}else c.push(t)}}
+ S.clicks=c;
+}
+
+// ---------- matching ----------
+function sources(){
+ const D=(P.tr*25.4+2*P.tw*P.ta/100)/1000,fw=P.v>0&&D>0?P.v/3.6/(Math.PI*D):0,fc=P.rpm/60,cy=+P.cyl;
+ return [
+  {name:'Распредвал, клапаны',sub:'½ оборота коленвала',f:fc/2,hint:'гидрокомпенсатор, клапан, толкатель, форсунку или цепь ГРМ',c:'#9ad0ff'},
+  {name:'Коленвал',sub:'1 оборот',f:fc,hint:'вкладыши, шкив коленвала, маховик или навесное',c:'#c3a5ff'},
+  {name:'Вспышки в цилиндрах',sub:`${cy} цил. — ${cy/2} за оборот`,f:fc*cy/2,hint:'обычный ритм мотора; щелчки точно на нём — пропуски зажигания или прорыв в выпуске',c:'#7ee0b0'},
+  {name:'Колесо',sub:`Ø ${Math.round(D*1000)} мм`,f:fw,hint:'ШРУС, подшипник ступицы, тормоз, камень или саморез в шине',c:'#ffd166'}].filter(s=>s.f>0)}
+const MULT=[[1,0],[2,.01],[0.5,.015],[3,.02],[4,.025]];
+function match(fr){return sources().map(s=>{let best=null;for(const[m,pen]of MULT){const err=Math.abs(fr/(s.f*m)-1);if(!best||err+pen<best.sc)best={m,err,sc:err+pen}}return Object.assign(s,best)}).sort((a,b)=>a.sc-b.sc)}
+const mName=m=>m==1?'1 щелчок за оборот':m==0.5?'1 щелчок за 2 оборота':`${m} щелчка за оборот`;
+const fmt=(v,d=2)=>v.toLocaleString('ru-RU',{maximumFractionDigits:d,minimumFractionDigits:d});
+
+// ---------- render ----------
+function render(){
+ const pr=S.per,nc=S.clicks.length,dur=S.x.length/S.sr,ok=pr&&pr.reg>=0.2&&nc>=4;
+ const fr=pr?1/pr.sec:0;let ms=[];
+ if(!ok){$('vt').textContent='Регулярного ритма нет';$('vp').textContent=nc<4?'Щелчков почти не нашлось. Запишите ближе к источнику или поднимите чувствительность.':'Щелчки есть, но идут без чёткого ритма: случайные удары, дорога или шум перекрывает источник. Запишите при постоянных оборотах или скорости.'}
+ else{ms=match(fr);const b=ms[0];
+  if(b&&b.err<0.08){$('vt').textContent=`Щелчки привязаны: ${b.name.toLowerCase()}`;
+   $('vp').textContent=`Ритм ${fmt(fr)} щелчка в секунду совпадает с частотой «${b.name}» (${mName(b.m)}, расхождение ${fmt(b.err*100,1)}%). Под такой ритм подходят: ${b.hint}.`}
+  else{$('vt').textContent='Ритм есть, но ни с чем не совпал';$('vp').textContent=`Ритм ${fmt(fr)} щелчка в секунду. Проверьте обороты и скорость в полях слева. Или источник крутится со своим передаточным числом: генератор, помпа, компрессор кондиционера, карданный вал.`}}
+ const figs=[[ok?fmt(fr):'—','щелчков в секунду'],[ok?Math.round(fr*60):'—','в минуту'],[pr?Math.round(Math.max(0,pr.reg)*100)+'%':'—','чёткость ритма'],[nc,'щелчков найдено'],[fmt(dur,1)+' с','длина записи']];
+ $('figs').innerHTML=figs.map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+ $('srcs').innerHTML=ok?ms.map((s,i)=>{const q=Math.max(0,1-s.err/0.1);return`<div class="src${i==0&&s.err<0.08?' win':''}"><div><strong>${s.name}</strong><br><small>${s.sub} · ${fmt(s.f)} Гц · ${mName(s.m)}</small></div><div><strong>${fmt(s.err*100,1)}%</strong><br><small>расхождение</small></div><div class="bar"><i style="width:${q*100}%"></i></div></div>`}).join(''):'';
+ const both=ok&&ms.filter(s=>s.err<0.08).length>1;
+ $('gear').textContent=both?'Ритм совпал сразу с несколькими узлами. Сделайте второй замер на других оборотах или накатом на нейтрали, чтобы их различить.':(P.rpm>0&&P.v>0?'В движении на передаче обороты и скорость связаны. Надёжная проверка — второй замер на другой передаче или накатом на нейтрали.':'');
+ const fc=P.rpm/60,D=(P.tr*25.4+2*P.tw*P.ta/100)/1000,fw=P.v/3.6/(Math.PI*D);
+ $('peaks').innerHTML=S.peaks.length?S.peaks.map(p=>`<div class="pk"><div><b>${Math.round(p.f)} Гц</b><br><small class="note">${[fc>0?fmt(p.f/fc,1)+'× коленвала':'',fw>0?fmt(p.f/fw,0)+'× колеса':''].filter(Boolean).join(' · ')}</small></div><div class="note">+${Math.round(p.pr)} дБ над фоном</div></div>`).join(''):'<p class="note">Выраженных тональных пиков нет.</p>';
+ drawSpec();drawEnv();drawAc();
+}
+function setup(c){const dpr=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clientHeight;c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);return[g,w,h,dpr]}
+const LUT=(()=>{const st=[[0,[5,7,15]],[.35,[18,64,224]],[.65,[90,200,255]],[.85,[255,190,90]],[1,[255,255,255]]],o=[];
+ for(let i=0;i<256;i++){const t=i/255;let j=0;while(st[j+1][0]<t)j++;const[a,ca]=st[j],[b,cb]=st[j+1],u=(t-a)/(b-a);o.push(ca.map((v,k)=>Math.round(v+(cb[k]-v)*u)))}return o})();
+function drawSpec(){
+ const c=$('spec'),[g,w,h,dpr]=setup(c),W=c.width,Hh=c.height,{spec,F,sr}=S;if(!spec)return;
+ const fmax=Math.min(+$('fmax').value,sr/2),fmin=40;let top=-1e9;for(let i=0;i<spec.length;i+=7)if(spec[i]>top)top=spec[i];
+ const lo=top-75,img=g.createImageData(W,Hh),bins=new Int32Array(Hh);
+ for(let y=0;y<Hh;y++)bins[y]=Math.min(B-1,Math.round(fmin*Math.pow(fmax/fmin,1-y/(Hh-1))*N/sr));
+ for(let x=0;x<W;x++){const f0=Math.floor(x*F/W),f1=Math.max(f0+1,Math.floor((x+1)*F/W));
+  for(let y=0;y<Hh;y++){let m=-1e9;for(let t=f0;t<f1&&t<F;t++){const v=spec[t*B+bins[y]];if(v>m)m=v}
+   const ci=LUT[Math.max(0,Math.min(255,Math.round((m-lo)/75*255)))],p=(y*W+x)*4;img.data[p]=ci[0];img.data[p+1]=ci[1];img.data[p+2]=ci[2];img.data[p+3]=255}}
+ g.setTransform(1,0,0,1,0,0);g.putImageData(img,0,0);g.setTransform(dpr,0,0,dpr,0,0);
+ g.font='12px Inter,sans-serif';g.fillStyle='#fff';g.strokeStyle='rgba(255,255,255,.25)';
+ for(const f of[50,100,200,500,1000,2000,5000,10000,20000])if(f>fmin&&f<fmax){const y=h*(1-Math.log(f/fmin)/Math.log(fmax/fmin));g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();g.fillText(f>=1000?f/1000+' кГц':f+' Гц',6,y-3)}
+ g.fillStyle='#ff5a1f';for(const t of S.clicks){const x=t/F*w;g.beginPath();g.moveTo(x-4,0);g.lineTo(x+4,0);g.lineTo(x,7);g.fill()}
+}
+function drawEnv(){
+ const c=$('env'),[g,w,h]=setup(c),{e,med,mad,F,sr}=S;if(!e)return;const k=P.sens;
+ let mx=0;for(let i=0;i<F;i++)if(e[i]>mx)mx=e[i];mx=mx||1;const Y=v=>h-14-(h-22)*Math.min(1,v/mx),cs=getComputedStyle(document.body);
+ g.strokeStyle=cs.getPropertyValue('--co');g.lineWidth=1;g.beginPath();for(let x=0;x<w;x++){const f0=Math.floor(x*F/w),f1=Math.max(f0+1,Math.floor((x+1)*F/w));let m=0;for(let t=f0;t<f1;t++)if(e[t]>m)m=e[t];x?g.lineTo(x,Y(m)):g.moveTo(x,Y(m))}g.stroke();
+ g.strokeStyle=cs.getPropertyValue('--mut');g.setLineDash([3,3]);g.beginPath();for(let x=0;x<w;x+=2){const t=Math.min(F-1,Math.floor(x*F/w)),v=med[t]+k*mad[t];x?g.lineTo(x,Y(v)):g.moveTo(x,Y(v))}g.stroke();g.setLineDash([]);
+ g.fillStyle='#ff5a1f';for(const t of S.clicks){g.beginPath();g.arc(t/F*w,Y(e[t]),3,0,7);g.fill()}
+ const dur=F*H/sr,step=dur>40?10:dur>15?5:dur>6?2:1;g.fillStyle=cs.getPropertyValue('--mut');g.font='11px Inter,sans-serif';
+ for(let s=0;s<dur;s+=step)g.fillText(s+' с',s/dur*w+3,h-2);
+}
+function drawAc(){
+ const c=$('ac'),[g,w,h]=setup(c),{ac,minL,maxL,sr,per}=S;if(!ac)return;const hs=H/sr,cs=getComputedStyle(document.body),ink=cs.getPropertyValue('--ink'),mut=cs.getPropertyValue('--mut');
+ const tmax=Math.min(maxL*hs,per&&per.reg>=0.2?Math.max(per.sec*4.5,0.6):2.5),X=t=>(t/tmax)*(w-10)+5,Y=v=>h-20-(h-34)*Math.max(0,Math.min(1,v));
+ g.strokeStyle=cs.getPropertyValue('--line');g.beginPath();g.moveTo(0,Y(0));g.lineTo(w,Y(0));g.stroke();
+ g.font='11px Inter,sans-serif';
+ for(const s of sources()){if(P.sens<0)break;const T=1/s.f;if(T<tmax&&T>minL*hs){g.strokeStyle=s.c;g.setLineDash([4,4]);g.beginPath();g.moveTo(X(T),12);g.lineTo(X(T),Y(0));g.stroke();g.setLineDash([]);g.fillStyle=mut;g.fillText(s.name.split(',')[0],Math.min(X(T)+3,w-80),24)}}
+ g.strokeStyle=cs.getPropertyValue('--co');g.lineWidth=1.5;g.beginPath();let st=false;for(let l=minL;l<=maxL&&l*hs<=tmax;l++){const x=X(l*hs),y=Y(ac[l]);st?g.lineTo(x,y):(g.moveTo(x,y),st=true)}g.stroke();g.lineWidth=1;
+ if(per&&per.reg>=0.2){g.fillStyle='#ff5a1f';g.beginPath();g.arc(X(per.sec),Y(per.reg),5,0,7);g.fill();g.fillStyle=ink;g.font='600 13px Inter,sans-serif';g.fillText(`период ${fmt(per.sec,3)} с`,Math.min(X(per.sec)+8,w-110),Math.max(40,Y(per.reg)-6))}
+ g.fillStyle=mut;g.font='11px Inter,sans-serif';const step=tmax>1.5?0.5:tmax>0.6?0.2:0.1;for(let t=step;t<tmax;t+=step)g.fillText(fmt(t,1)+' с',X(t)-10,h-4);
+}
+
+// ---------- loading ----------
+function load(x,sr,name){
+ const max=Math.min(x.length,sr*60);x=x.slice(0,max);let m=0,pk=0;x.forEach(v=>m+=v);m/=x.length;x.forEach((v,i)=>{x[i]=v-m;pk=Math.max(pk,Math.abs(x[i]))});if(pk)x.forEach((v,i)=>x[i]=v/pk);
+ stop();Object.assign(S,{x,sr,name});$('fname').textContent=name;$('busy').textContent='Считаю…';
+ setTimeout(()=>{analyse();render();$('busy').textContent=''},20);
+}
+const actx=()=>S.ctx||(S.ctx=new(window.AudioContext||window.webkitAudioContext)());
+async function decode(buf,name){try{const ab=await actx().decodeAudioData(buf);const x=new Float32Array(ab.length);for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<x.length;i++)x[i]+=d[i]/ab.numberOfChannels}load(x,ab.sampleRate,name)}
+ catch(err){$('busy').textContent='Не получилось прочитать файл. Попробуйте mp3, wav или m4a.'}}
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;$('busy').textContent='Читаю файл…';f.arrayBuffer().then(b=>decode(b,f.name));e.target.value=''});
+
+// demo synth
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function synth(d){
+ const sr=44100,T=10,n=sr*T,x=new Float32Array(n),r=rng(11),g=()=>r()*2-1,p=Object.assign({},P,d.p);
+ let lp=0;const fc=p.rpm/60,ff=fc*(+p.cyl)/2,road=p.v>0?0.9:0.35;
+ for(let i=0;i<n;i++){lp=lp*0.985+g()*0.12;const t=i/sr;x[i]=lp*road+g()*0.015+0.22*(Math.sin(2*Math.PI*ff*t)+0.5*Math.sin(4*Math.PI*ff*t)+0.25*Math.sin(6*Math.PI*ff*t))*(0.85+0.15*Math.sin(Math.PI*fc*t))}
+ const D=(p.tr*25.4+2*p.tw*p.ta/100)/1000,rate=d.kind=='wheel'?p.v/3.6/(Math.PI*D):d.kind=='cam'?fc/2:3;
+ const click=(i0,a)=>{const f1=2500+r()*3000,f2=5000+r()*2500,L=Math.round(0.02*sr);for(let j=0;j<L&&i0+j<n;j++){const t=j/sr,env=Math.exp(-t/0.0025);x[i0+j]+=a*env*(Math.sin(2*Math.PI*f1*t)+0.6*Math.sin(2*Math.PI*f2*t))}};
+ let t=0.15;while(t<T-0.05){click(Math.round(t*sr),d.kind=='rnd'?0.3+r():d.kind=='cam'?0.55:0.9);t+=d.kind=='rnd'?-Math.log(1-r())/rate:(1/rate)*(1+0.025*g())}
+ return{x,sr};
+}
+$('demos').innerHTML=DEMOS.map((d,i)=>`<button data-i="${i}">${d.name}</button>`).join('');
+$('demos').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=DEMOS[b.dataset.i];Object.assign(P,d.p);putP();readP();const s=synth(d);load(s.x,s.sr,'Демо: '+d.name)});
+
+// params
+ids.forEach(k=>$(k).addEventListener('input',()=>{readP();if(!S.e)return;if(k=='sens')detect();render()}));
+$('fmax').addEventListener('change',drawSpec);
+new ResizeObserver(()=>{if(S.e){drawSpec();drawEnv();drawAc()}}).observe($('spec'));
+
+// playback
+let raf=0;
+function stop(){if(S.src){try{S.src.stop()}catch(e){}S.src=null}cancelAnimationFrame(raf);document.querySelectorAll('.cur').forEach(c=>c.style.display='none');$('play').textContent='Слушать'}
+$('play').addEventListener('click',()=>{if(S.src){stop();return}if(!S.x)return;try{const c=actx();c.resume();const ab=c.createBuffer(1,S.x.length,S.sr);ab.copyToChannel(S.x,0);const s=c.createBufferSource();s.buffer=ab;s.connect(c.destination);s.start();S.src=s;const t0=c.currentTime,dur=S.x.length/S.sr;
+ $('play').textContent='Стоп';s.onended=()=>{if(S.src===s)stop()};const cur=document.querySelectorAll('.cur');cur.forEach(e=>e.style.display='block');
+ const tick=()=>{const p=Math.min(1,(c.currentTime-t0)/dur);cur.forEach(e=>e.style.left=(p*100)+'%');if(S.src)raf=requestAnimationFrame(tick)};tick()}catch(e){$('busy').textContent='Браузер не дал воспроизвести звук.'}});
+
+// mic: only where the page is not inside a sandboxed frame
+if(window.top===window&&navigator.mediaDevices&&window.MediaRecorder){const mb=$('mic');mb.hidden=false;let rec=null,chunks=[],t0=0,tm=0;
+ mb.addEventListener('click',async()=>{if(rec){rec.stop();return}
+  try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+   rec=new MediaRecorder(st);chunks=[];rec.ondataavailable=e=>chunks.push(e.data);
+   rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());clearInterval(tm);mb.textContent='Записать с микрофона';rec=null;new Blob(chunks).arrayBuffer().then(b=>decode(b,'Запись с микрофона'))};
+   rec.start();t0=Date.now();tm=setInterval(()=>mb.textContent=`Стоп · ${Math.round((Date.now()-t0)/1000)} с`,250);mb.textContent='Стоп · 0 с'}
+  catch(e){$('busy').textContent='Нет доступа к микрофону.'}})}
+
+// open mid-use
+{const d=DEMOS[0];Object.assign(P,d.p);putP();const s=synth(d);load(s.x,s.sr,'Демо: '+d.name)}
+}
+</script>
+</body></html>
