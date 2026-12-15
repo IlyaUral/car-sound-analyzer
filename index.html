@@ -66,6 +66,8 @@ button:disabled{opacity:.45;cursor:default}
 .hb{display:flex;gap:6px;flex-wrap:wrap}
 @media(max-width:600px){.hr{grid-template-columns:auto minmax(0,1fr)}.hb{grid-column:2}}
 #cmp h3{margin-bottom:6px}
+#chips button{font-weight:500}#chips button.on{background:var(--co);color:#fff}
+#ptv{margin:4px 0 6px;font-weight:600}
 </style></head><body>
 <header><div>
 <h1>Анализатор стуков</h1>
@@ -111,6 +113,21 @@ button:disabled{opacity:.45;cursor:default}
 </div>
 </section>
 
+<section class="panel" id="ptsec">
+<div class="vh"><h3 style="margin:0">Замер по точкам</h3><div class="btns" style="margin:0"><select id="serSel" aria-label="Серия замеров"></select><button id="serNew">Новая серия</button></div></div>
+<p class="cap" style="margin:0 0 14px">Запишите один и тот же стук в нескольких местах: телефон на одинаковом расстоянии (10–20 см), обороты те же. Страница покажет, где стук громче всего.</p>
+<label>Точка</label>
+<div class="btns" id="chips" style="margin-bottom:8px"></div>
+<input type="text" id="pt" aria-label="Название точки" placeholder="Или своё название точки" style="margin-bottom:12px">
+<div class="btns">
+<button id="ptRec" class="pri" hidden>Записать точку · 10 с</button>
+<label class="file" style="margin:0;background:var(--bg);color:var(--co)">Файл как точку<input type="file" id="ptFile" accept="audio/*,video/*,.wav"></label>
+</div>
+<p id="ptv"></p>
+<div id="pts"></div>
+<p class="note" id="ptw"></p>
+</section>
+
 <section>
 <div class="vh"><h3 id="fname" style="margin:0">Спектрограмма</h3>
 <div class="btns" style="margin:0"><button id="play" class="pri">Слушать</button>
@@ -154,7 +171,7 @@ button:disabled{opacity:.45;cursor:default}
 <script>
 {
 const $=id=>document.getElementById(id);
-const N=1024,H=256,B=N/2;
+const N=1024,H=256,B=N/2,SR=44100; // analysis always runs at 44.1 kHz
 const S={x:null,sr:44100,name:'',spec:null,F:0,e:null,med:null,mad:null,clicks:[],ac:null,per:null,peaks:[],ctx:null,src:null};
 const DEF={rpm:2100,v:15,cyl:'4',tw:205,ta:55,tr:16,sens:3.5,car:''};
 const DEMOS=[
@@ -182,19 +199,22 @@ const median=a=>{const s=Float64Array.from(a).sort();return s.length?s[s.length>
 // ---------- analysis ----------
 function analyse(){
  const x=S.x,sr=S.sr,F=Math.max(1,Math.floor((x.length-N)/H)+1),w=hann(N),f=fft(N);
- const re=new Float64Array(N),im=new Float64Array(N),spec=new Float32Array(F*B),e=new Float32Array(F);
+ const re=new Float64Array(N),im=new Float64Array(N),spec=new Float32Array(F*B),e=new Float32Array(F),band=new Float32Array(F);
  let prev=new Float64Array(B),cur=new Float64Array(B);
  const b1=Math.round(1000*N/sr),b2=Math.min(B-1,Math.round(10000*N/sr));
  for(let t=0;t<F;t++){const o=t*H;for(let i=0;i<N;i++){re[i]=(x[o+i]||0)*w[i];im[i]=0}f(re,im);
-  let fl=0;for(let k=0;k<B;k++){const m=Math.hypot(re[k],im[k]);spec[t*B+k]=20*Math.log10(m+1e-9);cur[k]=Math.log1p(m);if(k>=b1&&k<=b2&&t)fl+=Math.max(0,cur[k]-prev[k])}
-  e[t]=fl;[prev,cur]=[cur,prev]}
+  let fl=0,bp=0;for(let k=0;k<B;k++){const m=Math.hypot(re[k],im[k]);spec[t*B+k]=20*Math.log10(m+1e-9);cur[k]=Math.log1p(m);if(k>=b1&&k<=b2){bp+=m*m;if(t)fl+=Math.max(0,cur[k]-prev[k])}}
+  e[t]=fl;band[t]=10*Math.log10(bp+1e-12);[prev,cur]=[cur,prev]}
  // local median / MAD
  const W=Math.round(0.3*sr/H),med=new Float32Array(F),mad=new Float32Array(F),gm=median(e)||1e-6;
  for(let t=0;t<F;t+=4){const s=e.subarray(Math.max(0,t-W),Math.min(F,t+W)),m=median(s),d=median(Array.from(s,v=>Math.abs(v-m)));
   for(let j=t;j<Math.min(F,t+4);j++){med[j]=m;mad[j]=Math.max(d,0.05*gm)}}
- Object.assign(S,{spec,F,e,med,mad});
+ Object.assign(S,{spec,F,e,med,mad,band});
  // periodicity
- const y=Float64Array.from(e,(v,i)=>Math.max(0,v-med[i]));let mu=0;y.forEach(v=>mu+=v);mu/=F;y.forEach((v,i)=>y[i]=v-mu);
+ let y=Float64Array.from(e,(v,i)=>Math.max(0,v-med[i]));
+ // smooth so a period that is not a whole number of frames still gives one clean peak (not two split ones)
+ for(let p=0;p<2;p++){const z=new Float64Array(F);for(let i=0;i<F;i++)z[i]=0.25*(y[Math.max(0,i-1)]+y[Math.min(F-1,i+1)])+0.5*y[i];y=z}
+ let mu=0;y.forEach(v=>mu+=v);mu/=F;y.forEach((v,i)=>y[i]=v-mu);
  const hs=H/sr,minL=Math.ceil(0.025/hs),maxL=Math.min(F-2,Math.floor(2.5/hs)),ac=new Float32Array(maxL+2);
  let a0=0;for(let i=0;i<F;i++)a0+=y[i]*y[i];a0/=F;
  for(let l=1;l<=maxL+1;l++){let s=0;for(let i=0;i+l<F;i++)s+=y[i]*y[i+l];ac[l]=a0>0?s/(F-l)/a0:0}ac[0]=1;
@@ -213,10 +233,15 @@ function analyse(){
  detect();
 }
 function detect(){
- const {e,med,mad,F,sr}=S,k=P.sens,gap=Math.round(0.02*sr/H),c=[];
+ const {e,med,mad,F,sr}=S,k=P.sens,gap=Math.round(0.02*sr/H);let c=[];
  for(let t=2;t<F-2;t++){const th=med[t]+k*mad[t];if(e[t]>th&&e[t]>=e[t-1]&&e[t]>=e[t+1]&&e[t]>=e[t-2]&&e[t]>=e[t+2]){
   if(c.length&&t-c[c.length-1]<gap){if(e[t]>e[c[c.length-1]])c[c.length-1]=t}else c.push(t)}}
+ // drop weak peaks: road and engine noise pass the local threshold but are far weaker than the real knocks
+ if(c.length>3){const h=c.map(t=>e[t]-med[t]).sort((a,b)=>a-b),cut=h[Math.floor(h.length*0.75)]*Math.min(0.8,0.1*k);c=c.filter(t=>e[t]-med[t]>=cut)}
  S.clicks=c;
+ // click loudness (1-10 kHz band): absolute in the recording's own scale, and above the median background
+ if(c.length){let s=0;for(const t of c){let m=-1e9;for(let j=Math.max(0,t-1);j<=t+2&&j<F;j++)if(S.band[j]>m)m=S.band[j];s+=Math.pow(10,m/10)}
+  const lv=10*Math.log10(s/c.length);S.lvl={abs:lv+20*Math.log10(S.gain||1),over:lv-median(S.band)}}else S.lvl=null;
 }
 
 // ---------- matching ----------
@@ -241,14 +266,14 @@ function render(){
   if(b&&b.err<0.08){$('vt').textContent=`Щелчки привязаны: ${b.name.toLowerCase()}`;
    $('vp').textContent=`Ритм ${fmt(fr)} щелчка в секунду совпадает с частотой «${b.name}» (${mName(b.m)}, расхождение ${fmt(b.err*100,1)}%). Под такой ритм подходят: ${b.hint}.`}
   else{$('vt').textContent='Ритм есть, но ни с чем не совпал';$('vp').textContent=`Ритм ${fmt(fr)} щелчка в секунду. Проверьте обороты и скорость в полях слева. Или источник крутится со своим передаточным числом: генератор, помпа, компрессор кондиционера, карданный вал.`}}
- const figs=[[ok?fmt(fr):'—','щелчков в секунду'],[ok?Math.round(fr*60):'—','в минуту'],[pr?Math.round(Math.max(0,pr.reg)*100)+'%':'—','чёткость ритма'],[nc,'щелчков найдено'],[fmt(dur,1)+' с','длина записи']];
+ const figs=[[ok?fmt(fr):'—','щелчков в секунду'],[ok?Math.round(fr*60):'—','в минуту'],[pr?Math.round(Math.max(0,pr.reg)*100)+'%':'—','чёткость ритма'],[nc,'щелчков найдено'],[S.lvl?(S.lvl.over>=0?'+':'')+Math.round(S.lvl.over)+' дБ':'—','стук над фоном'],[fmt(dur,1)+' с','длина записи']];
  $('figs').innerHTML=figs.map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
  $('srcs').innerHTML=ok?ms.map((s,i)=>{const q=Math.max(0,1-s.err/0.1);return`<div class="src${i==0&&s.err<0.08?' win':''}"><div><strong>${s.name}</strong><br><small>${s.sub} · ${fmt(s.f)} Гц · ${mName(s.m)}</small></div><div><strong>${fmt(s.err*100,1)}%</strong><br><small>расхождение</small></div><div class="bar"><i style="width:${q*100}%"></i></div></div>`}).join(''):'';
  const both=ok&&ms.filter(s=>s.err<0.08).length>1;
  $('gear').textContent=both?'Ритм совпал сразу с несколькими узлами. Сделайте второй замер на других оборотах или накатом на нейтрали, чтобы их различить.':(P.rpm>0&&P.v>0?'В движении на передаче обороты и скорость связаны. Надёжная проверка — второй замер на другой передаче или накатом на нейтрали.':'');
  const fc=P.rpm/60,D=(P.tr*25.4+2*P.tw*P.ta/100)/1000,fw=P.v/3.6/(Math.PI*D);
  $('peaks').innerHTML=S.peaks.length?S.peaks.map(p=>`<div class="pk"><div><b>${Math.round(p.f)} Гц</b><br><small class="note">${[fc>0?fmt(p.f/fc,1)+'× коленвала':'',fw>0?fmt(p.f/fw,0)+'× колеса':''].filter(Boolean).join(' · ')}</small></div><div class="note">+${Math.round(p.pr)} дБ над фоном</div></div>`).join(''):'<p class="note">Выраженных тональных пиков нет.</p>';
- S.res={ok,fr,ms,reg:pr?Math.max(0,pr.reg):0,nc,dur,vt:$('vt').textContent,vp:$('vp').textContent};
+ S.res={ok,fr,ms,reg:pr?Math.max(0,pr.reg):0,nc,dur,lvl:S.lvl,vt:$('vt').textContent,vp:$('vp').textContent};
  drawSpec();drawEnv();drawAc();
 }
 function setup(c){const dpr=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clientHeight;c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);return[g,w,h,dpr]}
@@ -291,18 +316,23 @@ function drawAc(){
 function load(x,sr,name,o={}){
  const max=Math.min(x.length,sr*60);x=x.slice(0,max);let m=0,pk=0;x.forEach(v=>m+=v);m/=x.length;x.forEach((v,i)=>{x[i]=v-m;pk=Math.max(pk,Math.abs(x[i]))});if(pk)x.forEach((v,i)=>x[i]=v/pk);
  if(o.st)applyStats(o.st);
- S.cur=o.save?{id:o.id||Date.now().toString(36)+Math.random().toString(36).slice(2,6),ts:o.ts||Date.now(),saved:!!o.id}:null;
- stop();Object.assign(S,{x,sr,name});$('fname').textContent=name;$('busy').textContent='Считаю…';
+ S.cur=o.save?{id:o.id||Date.now().toString(36)+Math.random().toString(36).slice(2,6),ts:o.ts||Date.now(),saved:!!o.id&&o.keep!==false,ser:o.ser||null}:null;
+ stop();Object.assign(S,{x,sr,name,gain:pk||1});$('fname').textContent=name;$('busy').textContent='Считаю…';
  setTimeout(()=>{analyse();render();$('busy').textContent=o.st?'Условия записи взяты из статистики.':'';$('acts').hidden=!TOP;if(S.cur)saveCur();else renderHist()},20);
 }
 const actx=()=>S.ctx||(S.ctx=new(window.AudioContext||window.webkitAudioContext)());
-async function decode(buf,name,o){try{const ab=await actx().decodeAudioData(buf);const x=new Float32Array(ab.length);for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<x.length;i++)x[i]+=d[i]/ab.numberOfChannels}load(x,ab.sampleRate,name,o)}
+// decode straight to 44.1 kHz: the device's own rate (48 or 192 kHz) would change the detector's time scale
+async function toSR(x,sr){if(sr===SR)return x;const oc=new OfflineAudioContext(1,Math.ceil(x.length*SR/sr),SR),b=oc.createBuffer(1,x.length,sr);b.copyToChannel(x,0);const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();return(await oc.startRendering()).getChannelData(0)}
+async function decode(buf,name,o){try{const ab=await new OfflineAudioContext(1,1,SR).decodeAudioData(buf);const x=new Float32Array(ab.length);for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<x.length;i++)x[i]+=d[i]/ab.numberOfChannels}load(await toSR(x,ab.sampleRate),SR,name,o)}
  catch(err){$('busy').textContent='Не получилось прочитать файл. Попробуйте mp3, wav или m4a.'}}
-$('file').addEventListener('change',async e=>{const fs=[...e.target.files];e.target.value='';if(!fs.length)return;
+async function handleFiles(fs,ser){
  const isT=f=>/\.(json|txt)$/i.test(f.name),js=fs.find(isT),au=fs.find(f=>!isT(f));let st=null;
  if(js){try{st=JSON.parse(await js.text());if(!st['условия'])throw 0}catch(err){st=null;$('busy').textContent='Файл статистики не читается.'}}
- if(au){$('busy').textContent='Читаю файл…';const b=await au.arrayBuffer();decode(b,au.name,{save:true,st:st||wavMeta(b)})}
- else if(st&&applyStats(st)){if(S.e){render();queueSave()}$('busy').textContent='Условия записи взяты из статистики.'}});
+ if(au){$('busy').textContent='Читаю файл…';const b=await au.arrayBuffer(),meta=st||wavMeta(b);
+  if(!ser&&meta&&meta['серия']){ser={id:meta['серия'],point:meta['точка']||''};setSer(ser.id)}
+  decode(b,au.name,{save:true,st:meta,ser})}
+ else if(st&&applyStats(st)){if(S.e){render();queueSave()}$('busy').textContent='Условия записи взяты из статистики.'}}
+$('file').addEventListener('change',e=>{const fs=[...e.target.files];e.target.value='';if(fs.length)handleFiles(fs,null)});
 
 // demo synth
 function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -331,13 +361,6 @@ $('play').addEventListener('click',()=>{if(S.src){stop();return}if(!S.x)return;t
  const tick=()=>{const p=Math.min(1,(c.currentTime-t0)/dur);cur.forEach(e=>e.style.left=(p*100)+'%');if(S.src)raf=requestAnimationFrame(tick)};tick()}catch(e){$('busy').textContent='Браузер не дал воспроизвести звук.'}});
 
 // mic: only where the page is not inside a sandboxed frame
-if(window.top===window&&navigator.mediaDevices&&window.MediaRecorder){const mb=$('mic');mb.hidden=false;let rec=null,chunks=[],t0=0,tm=0;
- mb.addEventListener('click',async()=>{if(rec){rec.stop();return}
-  try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-   rec=new MediaRecorder(st);chunks=[];rec.ondataavailable=e=>chunks.push(e.data);
-   rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());clearInterval(tm);mb.textContent='Записать с микрофона';rec=null;new Blob(chunks).arrayBuffer().then(b=>decode(b,'Запись '+stamp(Date.now()),{save:true}))};
-   rec.start();t0=Date.now();tm=setInterval(()=>mb.textContent=`Стоп · ${Math.round((Date.now()-t0)/1000)} с`,250);mb.textContent='Стоп · 0 с'}
-  catch(e){$('busy').textContent='Нет доступа к микрофону.'}})}
 
 // ---------- files, stats, history ----------
 const TOP=window.top===window;
@@ -348,10 +371,12 @@ const wheelF=p=>{const D=(p.tr*25.4+2*p.tw*p.ta/100)/1000;return p.v>0&&D>0?p.v/
 
 function stats(){
  const r=S.res,p=P,b=r.ok&&r.ms[0]&&r.ms[0].err<0.08?r.ms[0]:null;
- return{'формат':'csa-1','дата':stamp(S.cur?S.cur.ts:Date.now()),'машина':p.car||'','файл':S.name,
+ const ser=S.cur&&S.cur.ser,lv=r.lvl;
+ return{'формат':'csa-1','дата':stamp(S.cur?S.cur.ts:Date.now()),'машина':p.car||'','файл':S.name,'серия':ser?ser.id:null,'точка':ser?ser.point:null,
   'условия':{'обороты':p.rpm,'скорость_кмч':p.v,'цилиндров':+p.cyl,'шины':`${p.tw}/${p.ta} R${p.tr}`,'чувствительность':p.sens},
   'результат':{'вывод':r.vt,'пояснение':r.vp,'щелчков_в_секунду':r.ok?+r.fr.toFixed(3):null,'в_минуту':r.ok?Math.round(r.fr*60):null,
-   'чёткость_ритма_проц':Math.round(r.reg*100),'щелчков_найдено':r.nc,'длина_с':+r.dur.toFixed(1),'совпадение':b?b.name:null,'расхождение_проц':b?+(b.err*100).toFixed(1):null},
+   'чёткость_ритма_проц':Math.round(r.reg*100),'щелчков_найдено':r.nc,'длина_с':+r.dur.toFixed(1),'совпадение':b?b.name:null,'расхождение_проц':b?+(b.err*100).toFixed(1):null,
+   'громкость_стука_дб':lv?+lv.abs.toFixed(1):null,'стук_над_фоном_дб':lv?+lv.over.toFixed(1):null},
   'узлы':r.ok?r.ms.map(s=>({'узел':s.name,'частота_гц':+s.f.toFixed(3),'щелчков_за_оборот':s.m,'расхождение_проц':+(s.err*100).toFixed(1)})):[],
   'тональные_пики':S.peaks.map(k=>({'гц':Math.round(k.f),'над_фоном_дб':Math.round(k.pr)}))}}
 function applyStats(st){const u=st&&st['условия'];if(!u)return false;
@@ -360,11 +385,11 @@ function applyStats(st){const u=st&&st['условия'];if(!u)return false;
  if(u['чувствительность'])P.sens=+u['чувствительность'];P.car=st['машина']||'';putP();readP();return true}
 
 // WAV 16-bit mono; the stats ride along in a 'csaJ' chunk after the audio
-function wav(x,sr,meta){
+function wav(x,sr,meta,g=1){
  const mb=new TextEncoder().encode(JSON.stringify(meta)),ml=mb.length+(mb.length&1),n=x.length,size=44+n*2+8+ml,b=new ArrayBuffer(size),d=new DataView(b);let o=0;
  const s=t=>{for(const c of t)d.setUint8(o++,c.charCodeAt(0))},u32=v=>{d.setUint32(o,v,true);o+=4},u16=v=>{d.setUint16(o,v,true);o+=2};
  s('RIFF');u32(size-8);s('WAVE');s('fmt ');u32(16);u16(1);u16(1);u32(sr);u32(sr*2);u16(2);u16(16);
- s('data');u32(n*2);for(let i=0;i<n;i++){d.setInt16(o,Math.round(Math.max(-1,Math.min(1,x[i]))*32767),true);o+=2}
+ s('data');u32(n*2);for(let i=0;i<n;i++){d.setInt16(o,Math.round(Math.max(-1,Math.min(1,x[i]*g))*32767),true);o+=2}
  s('csaJ');u32(mb.length);new Uint8Array(b,o,mb.length).set(mb);
  return new Blob([b],{type:'audio/wav'})}
 function wavMeta(buf){try{const d=new DataView(buf);if(String.fromCharCode(...new Uint8Array(buf,0,4))!=='RIFF')return null;let o=12;
@@ -374,11 +399,11 @@ function wavMeta(buf){try{const d=new DataView(buf);if(String.fromCharCode(...ne
 function dl(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
 const base=()=>'zamer-'+stamp(S.cur?S.cur.ts:Date.now()).replace(/[: ]/g,'-');
 const statBlob=()=>new Blob([JSON.stringify(stats(),null,2)],{type:'text/plain'});
-$('dlw').addEventListener('click',()=>{if(S.x)dl(wav(S.x,S.sr,stats()),base()+'.wav')});
+$('dlw').addEventListener('click',()=>{if(S.x)dl(wav(S.x,S.sr,stats(),S.gain),base()+'.wav')});
 $('dls').addEventListener('click',()=>{if(S.x)dl(statBlob(),base()+'-stat.txt')});
 if(TOP&&navigator.canShare&&navigator.canShare({files:[new File(['x'],'a.wav',{type:'audio/wav'})]})){
  $('share').hidden=false;
- $('share').addEventListener('click',async()=>{if(!S.x)return;const fs=[new File([wav(S.x,S.sr,stats())],base()+'.wav',{type:'audio/wav'}),new File([statBlob()],base()+'-stat.txt',{type:'text/plain'})];
+ $('share').addEventListener('click',async()=>{if(!S.x)return;const fs=[new File([wav(S.x,S.sr,stats(),S.gain)],base()+'.wav',{type:'audio/wav'}),new File([statBlob()],base()+'-stat.txt',{type:'text/plain'})];
   try{await navigator.share({files:fs,title:'Замер стука'})}catch(e){if(e.name!=='AbortError')$('busy').textContent='Не получилось отправить, скачайте файлы кнопками.'}})}
 
 // IndexedDB: 'm' = measurement meta, 'a' = audio (Int16)
@@ -388,8 +413,8 @@ const DB={p:null,open(){return this.p||(this.p=new Promise((res,rej)=>{const r=i
 let dbOk=true,svT=0;const sel=new Set();
 function queueSave(){if(!S.cur)return;clearTimeout(svT);svT=setTimeout(saveCur,600)}
 async function saveCur(){if(!S.cur||!S.res||!dbOk)return;const c=S.cur;
- try{await DB.put('m',{id:c.id,ts:c.ts,name:S.name,p:Object.assign({},P),st:stats()});
-  if(!c.saved){await DB.put('a',{id:c.id,sr:S.sr,pcm:Int16Array.from(S.x,v=>Math.round(Math.max(-1,Math.min(1,v))*32767))});c.saved=true}}
+ try{await DB.put('m',{id:c.id,ts:c.ts,name:S.name,ser:c.ser,p:Object.assign({},P),st:stats()});
+  if(!c.saved){await DB.put('a',{id:c.id,sr:S.sr,pcm:Int16Array.from(S.x,v=>Math.round(Math.max(-1,Math.min(1,v*S.gain))*32767))});c.saved=true}}
  catch(e){$('busy').textContent='Не удалось сохранить в историю: в браузере кончилось место или он запрещает хранение.'}
  renderHist()}
 async function listAll(){return(await DB.all('m')||[]).sort((a,b)=>b.ts-a.ts)}
@@ -397,11 +422,11 @@ async function renderHist(){if(!dbOk)return;let L;try{L=await listAll()}catch(e)
  $('csv').disabled=!L.length;
  $('hist').innerHTML=L.length?L.map(r=>{const g=r.st['результат'],u=r.st['условия'];
   return`<div class="hr${S.cur&&S.cur.id==r.id?' on':''}"><input type="checkbox" data-id="${esc(r.id)}" aria-label="Выбрать для сравнения"${sel.has(r.id)?' checked':''}>
-  <div><b>${esc(r.st['машина']||r.name)}</b><small>${esc(r.st['дата'])} · ${esc(u['обороты'])} об/мин · ${esc(u['скорость_кмч'])} км/ч · ${g['щелчков_в_секунду']!=null?esc(fmt(g['щелчков_в_секунду']))+' щелч/с':'ритма нет'}${g['совпадение']?' · '+esc(g['совпадение']):''}</small></div>
+  <div><b>${esc(r.st['машина']||r.name)}</b><small>${esc(r.st['дата'])} · ${esc(u['обороты'])} об/мин · ${esc(u['скорость_кмч'])} км/ч · ${g['щелчков_в_секунду']!=null?esc(fmt(g['щелчков_в_секунду']))+' щелч/с':'ритма нет'}${g['совпадение']?' · '+esc(g['совпадение']):''}${r.ser?' · точка: '+esc(r.ser.point):''}</small></div>
   <div class="hb"><button data-open="${esc(r.id)}">Открыть</button><button data-del="${esc(r.id)}">Удалить</button></div></div>`}).join('')
   :'<p class="note">Пока пусто. Запишите звук с микрофона или загрузите файл — замер появится здесь.</p>';
  for(const id of[...sel])if(!L.some(r=>r.id==id))sel.delete(id);
- renderCmp(L)}
+ renderCmp(L);renderPts(L)}
 function renderCmp(L){const box=$('cmp');if(sel.size!==2){box.hidden=sel.size<1;box.innerHTML=sel.size?'<p class="note" style="margin:0">Отметьте ровно два замера, чтобы сравнить их.</p>':'';return}
  const[a,b]=L.filter(r=>sel.has(r.id)).sort((x,y)=>x.ts-y.ts),fa=a.st['результат']['щелчков_в_секунду'],fb=b.st['результат']['щелчков_в_секунду'];box.hidden=false;
  if(!fa||!fb){box.innerHTML='<h3>Сравнение</h3><p class="note" style="margin:0">В одном из замеров нет ритма — сравнивать нечего.</p>';return}
@@ -416,15 +441,71 @@ function renderCmp(L){const box=$('cmp');if(sel.size!==2){box.hidden=sel.size<1;
  box.innerHTML=`<h3>Сравнение: ${esc(a.st['дата'])} → ${esc(b.st['дата'])}</h3><p style="margin:0 0 12px">${esc(t)}</p><div class="figs" style="margin:0">${fig(rf,'ритм щелчков')}${fig(re,'обороты')}${fig(rw,'скорость колеса')}</div>`}
 $('hist').addEventListener('change',e=>{const id=e.target.dataset.id;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);listAll().then(renderCmp)});
 $('hist').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
- if(b.dataset.open){const id=b.dataset.open,[r,a]=await Promise.all([DB.get('m',id),DB.get('a',id)]);if(!r||!a)return;
-  Object.assign(P,r.p);putP();readP();load(Float32Array.from(a.pcm,v=>v/32767),a.sr,r.name,{save:true,id,ts:r.ts});scrollTo({top:0,behavior:'smooth'})}
+ if(b.dataset.open)openRec(b.dataset.open);
  if(b.dataset.del){if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Точно удалить?';setTimeout(()=>{if(b.isConnected){delete b.dataset.arm;b.textContent='Удалить'}},3000);return}
   const id=b.dataset.del;await DB.del('m',id);await DB.del('a',id);sel.delete(id);if(S.cur&&S.cur.id==id)S.cur=null;renderHist()}});
 $('csv').addEventListener('click',async()=>{const L=await listAll(),q=v=>'"'+String(v??'').replace(/"/g,'""')+'"',n=v=>v==null?'':String(v).replace('.',',');
- const head=['Дата','Машина и заметка','Файл','Обороты','Скорость, км/ч','Цилиндров','Шины','Щелчков в секунду','В минуту','Чёткость ритма, %','Щелчков найдено','Длина, с','Вывод','Совпадение','Расхождение, %'];
- const rows=L.slice().reverse().map(r=>{const s=r.st,u=s['условия'],g=s['результат'];return[q(s['дата']),q(s['машина']),q(r.name),n(u['обороты']),n(u['скорость_кмч']),n(u['цилиндров']),q(u['шины']),n(g['щелчков_в_секунду']),n(g['в_минуту']),n(g['чёткость_ритма_проц']),n(g['щелчков_найдено']),n(g['длина_с']),q(g['вывод']),q(g['совпадение']),n(g['расхождение_проц'])].join(';')});
+ const head=['Дата','Машина и заметка','Файл','Обороты','Скорость, км/ч','Цилиндров','Шины','Щелчков в секунду','В минуту','Чёткость ритма, %','Щелчков найдено','Длина, с','Вывод','Совпадение','Расхождение, %','Серия','Точка','Громкость стука, дБ','Стук над фоном, дБ'];
+ const rows=L.slice().reverse().map(r=>{const s=r.st,u=s['условия'],g=s['результат'];return[q(s['дата']),q(s['машина']),q(r.name),n(u['обороты']),n(u['скорость_кмч']),n(u['цилиндров']),q(u['шины']),n(g['щелчков_в_секунду']),n(g['в_минуту']),n(g['чёткость_ритма_проц']),n(g['щелчков_найдено']),n(g['длина_с']),q(g['вывод']),q(g['совпадение']),n(g['расхождение_проц']),q(s['серия']),q(s['точка']),n(g['громкость_стука_дб']),n(g['стук_над_фоном_дб'])].join(';')});
  dl(new Blob(['﻿'+[head.map(q).join(';'),...rows].join('\r\n')],{type:'text/csv'}),'zamery-'+stamp(Date.now()).slice(0,10)+'.csv')});
 if(!window.indexedDB){dbOk=false;$('hnote').textContent='Этот браузер не даёт сохранять замеры. Скачивайте их кнопками.'}
+
+// ---------- point survey ----------
+const CHIPS=['Крышка клапанов','Ремень и шкивы','Поддон снизу','Выпускной коллектор','Блок сбоку','Коробка передач','Колесо ПЛ','Колесо ПП','Колесо ЗЛ','Колесо ЗП'];
+let SER=null,PTN=0;
+const keepSer=()=>{try{localStorage.setItem('csa.ser',JSON.stringify(SER))}catch(e){}};
+function setSer(id){SER={id};keepSer()}
+function newSer(){setSer('s'+Date.now().toString(36))}
+try{SER=JSON.parse(localStorage.getItem('csa.ser')||'null')}catch(e){}
+if(!SER||!SER.id)newSer();
+$('chips').innerHTML=CHIPS.map(c=>`<button type="button">${c}</button>`).join('');
+const markChip=()=>document.querySelectorAll('#chips button').forEach(b=>b.classList.toggle('on',b.textContent==$('pt').value.trim()));
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$('pt').value=b.textContent;markChip()});
+$('pt').addEventListener('input',markChip);
+const ptName=()=>$('pt').value.trim()||'Точка '+(PTN+1);
+const refreshPts=()=>{if(dbOk)listAll().then(renderPts).catch(()=>{})};
+$('serNew').addEventListener('click',()=>{newSer();$('pt').value='';markChip();refreshPts()});
+$('serSel').addEventListener('change',e=>{setSer(e.target.value);refreshPts()});
+$('ptFile').addEventListener('change',e=>{const fs=[...e.target.files];e.target.value='';if(fs.length)handleFiles(fs,{id:SER.id,point:ptName()})});
+function renderPts(L){
+ const G=new Map();for(const r of L)if(r.ser&&r.ser.id){const a=G.get(r.ser.id)||[];a.push(r);G.set(r.ser.id,a)}
+ const first=rs=>Math.min(...rs.map(r=>r.ts)),opts=[...G.entries()].sort((a,b)=>first(b[1])-first(a[1]));
+ if(!G.has(SER.id))opts.unshift([SER.id,[]]);
+ $('serSel').innerHTML=opts.map(([id,rs])=>{const f=rs.slice().sort((a,b)=>a.ts-b.ts)[0],lab=f?`${f.st['дата']} · ${f.st['машина']||'без названия'} · точек: ${rs.length}`:'Новая серия (пока пусто)';
+  return`<option value="${esc(id)}"${id==SER.id?' selected':''}>${esc(lab)}</option>`}).join('');
+ const pts=(G.get(SER.id)||[]).slice().sort((a,b)=>a.ts-b.ts);PTN=pts.length;
+ const lv=r=>r.st['результат']['громкость_стука_дб'],withL=pts.filter(r=>lv(r)!=null),mx=withL.length?Math.max(...withL.map(lv)):0,ranked=withL.slice().sort((a,b)=>lv(b)-lv(a));
+ $('pts').innerHTML=pts.map(r=>{const v=lv(r),g=r.st['результат'],rel=v!=null?v-mx:0,win=ranked.length>1&&r.id==ranked[0].id,w=v==null?0:Math.max(4,100+rel*100/30),ov=g['стук_над_фоном_дб'];
+  return`<div class="src${win?' win':''}"><div><strong>${esc(r.ser.point)}</strong><br><small>${g['щелчков_в_секунду']!=null?esc(fmt(g['щелчков_в_секунду']))+' щелч/с':'ритма нет'} · ${esc(r.st['условия']['обороты'])} об/мин${ov!=null?' · над фоном '+(ov>=0?'+':'')+Math.round(ov)+' дБ':''}</small></div>
+  <div style="text-align:end"><strong>${v==null?'стука нет':win?'громче всего':fmt(rel,0)+' дБ'}</strong><br><button data-open="${esc(r.id)}" style="min-height:36px;padding:4px 10px;margin-top:4px">Открыть</button></div><div class="bar"><i style="width:${w}%"></i></div></div>`}).join('')
+  ||'<p class="note" style="margin:0">Выберите точку и запишите первый замер.</p>';
+ let v='';if(ranked.length>1){const d=lv(ranked[0])-lv(ranked[1]),a=esc(ranked[0].ser.point),b=esc(ranked[1].ser.point);
+  v=d<3?`Разница между «${a}» и «${b}» меньше 3 дБ. Источник где-то между ними или далеко от обеих точек.`:`Громче всего в точке «${a}»: на ${fmt(d,0)} дБ громче, чем «${b}».`}
+ else if(pts.length==1)v='Запишите ещё хотя бы одну точку, чтобы сравнить.';
+ $('ptv').innerHTML=v;
+ const w=[],rp=pts.map(r=>r.st['условия']['обороты']).filter(x=>x>0),fr=pts.map(r=>r.st['результат']['щелчков_в_секунду']).filter(x=>x);
+ if(rp.length>1&&Math.max(...rp)/Math.min(...rp)>1.1)w.push('Обороты в точках разные, поэтому громкость сравнивается нечестно.');
+ if(fr.length>1&&Math.max(...fr)/Math.min(...fr)>1.1)w.push('Ритм щелчков в точках разный: возможно, в разных местах стучат разные узлы.');
+ if(pts.length>1)w.push('Громкость сравнима, только если телефон был на одинаковом расстоянии. На iPhone громкость может выравниваться автоматически — тогда смотрите на «над фоном».');
+ $('ptw').textContent=w.join(' ')}
+$('pts').addEventListener('click',e=>{const b=e.target.closest('button[data-open]');if(b)openRec(b.dataset.open)});
+async function openRec(id){const[r,a]=await Promise.all([DB.get('m',id),DB.get('a',id)]);if(!r||!a)return;
+ Object.assign(P,r.p);putP();readP();load(await toSR(Float32Array.from(a.pcm,v=>v/32767),a.sr),SR,r.name,{save:true,id,ts:r.ts,ser:r.ser,keep:a.sr===SR});scrollTo({top:0,behavior:'smooth'})}
+
+// ---------- microphone ----------
+let REC=null;
+async function record(btn,idle,maxS,onDone){if(REC){REC.stop();return}
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const rec=new MediaRecorder(st),ch=[],t0=Date.now();REC=rec;rec.ondataavailable=e=>ch.push(e.data);
+  const tick=()=>{const s=(Date.now()-t0)/1000;btn.textContent=maxS?`Стоп · осталось ${Math.max(0,Math.ceil(maxS-s))} с`:`Стоп · ${Math.round(s)} с`;if(maxS&&s>=maxS&&rec.state=='recording')rec.stop()};
+  const tm=setInterval(tick,200);
+  rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());clearInterval(tm);btn.textContent=idle;REC=null;new Blob(ch).arrayBuffer().then(onDone)};
+  rec.start();tick()}catch(e){$('busy').textContent='Нет доступа к микрофону.'}}
+if(TOP&&navigator.mediaDevices&&window.MediaRecorder){
+ $('mic').hidden=false;$('ptRec').hidden=false;
+ $('mic').addEventListener('click',()=>record($('mic'),'Записать с микрофона',0,b=>decode(b,'Запись '+stamp(Date.now()),{save:true})));
+ $('ptRec').addEventListener('click',()=>{const pt=ptName();record($('ptRec'),'Записать точку · 10 с',10,b=>decode(b,pt+' · '+stamp(Date.now()),{save:true,ser:{id:SER.id,point:pt}}))})}
+if(!dbOk)$('ptv').textContent='Серии работают только там, где браузер разрешает сохранять замеры.';
 
 // open mid-use
 {const d=DEMOS[0];Object.assign(P,d.p);putP();const s=synth(d);load(s.x,s.sr,'Демо: '+d.name)}
